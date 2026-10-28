@@ -23,6 +23,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/viper"
 	"go4.org/netipx"
+	"tailscale.com/net/tsaddr"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/dnstype"
 	"tailscale.com/util/dnsname"
@@ -491,6 +492,21 @@ func (c *Config) Domain() string {
 	}
 
 	return u.Hostname()
+}
+
+// ServesRoute reports whether an approved route is handed to clients. A
+// single address inside the node ranges, in either spelling, names a node
+// rather than a subnet, so it stays approved but is never served. 4via6
+// addresses stand for a site's IPv4 subnet, not a node.
+func (c *Config) ServesRoute(p netip.Prefix) bool {
+	if !p.IsSingleIP() || tsaddr.IsViaPrefix(p) {
+		return true
+	}
+
+	addr := p.Addr().Unmap()
+
+	return (c.PrefixV4 == nil || !c.PrefixV4.Contains(addr)) &&
+		(c.PrefixV6 == nil || !c.PrefixV6.Contains(addr))
 }
 
 // LoadConfig prepares and loads the Headscale configuration into Viper.
