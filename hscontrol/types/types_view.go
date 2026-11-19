@@ -117,6 +117,7 @@ func (v UserView) Provider() string { return v.ж.Provider }
 // TODO(kradalby): See if we can fill in Gravatar here.
 func (v UserView) ProfilePicURL() string { return v.ж.ProfilePicURL }
 
+
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _UserViewNeedsRegeneration = User(struct {
 	gorm.Model
@@ -259,6 +260,7 @@ func (v NodeView) DeletedAt() views.ValuePointer[time.Time] {
 	return views.ValuePointerOf(v.ж.DeletedAt)
 }
 
+
 // IsOnline caches [Node.ShouldBeOnline]; read it through [Node.Online].
 // Every writer must derive it, so online means the same thing everywhere.
 func (v NodeView) IsOnline() views.ValuePointer[bool] { return views.ValuePointerOf(v.ж.IsOnline) }
@@ -282,7 +284,15 @@ func (v NodeView) ActiveSessions() int { return v.ж.ActiveSessions }
 // returned by Connect as a "Connect ran" sentinel for its cleanup,
 // and Disconnect logs it. Runtime-only.
 func (v NodeView) SessionEpoch() uint64 { return v.ж.SessionEpoch }
-func (v NodeView) String() string       { return v.ж.String() }
+
+// CapVer is the capability version from the node's latest MapRequest,
+// sent to peers as [tailcfg.Node.Cap]. Clients gate peer protocol
+// features on it (e.g. hybrid WireGuard handshakes), so peers must see
+// the node's own version, never the viewer's. 0 until the node sends a
+// MapRequest, which clients read as "nothing new supported".
+// Runtime-only.
+func (v NodeView) CapVer() tailcfg.CapabilityVersion { return v.ж.CapVer }
+func (v NodeView) String() string                    { return v.ж.String() }
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _NodeViewNeedsRegeneration = Node(struct {
@@ -313,6 +323,7 @@ var _NodeViewNeedsRegeneration = Node(struct {
 	Unhealthy      bool
 	ActiveSessions int
 	SessionEpoch   uint64
+	CapVer         tailcfg.CapabilityVersion
 }{})
 
 // View returns a read-only view of PreAuthKey.
@@ -538,6 +549,12 @@ func (v CredentialView) Expiration() views.ValuePointer[time.Time] {
 
 func (v CredentialView) Revoked() views.ValuePointer[time.Time] {
 	return views.ValuePointerOf(v.ж.Revoked)
+}
+
+// NetworkID scopes pre-auth keys to a tailnet. Nil for process-global
+// API keys and OAuth credentials.
+func (v CredentialView) NetworkID() views.ValuePointer[uint] {
+	return views.ValuePointerOf(v.ж.NetworkID)
 }
 
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
