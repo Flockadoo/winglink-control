@@ -117,7 +117,6 @@ func (v UserView) Provider() string { return v.ж.Provider }
 // TODO(kradalby): See if we can fill in Gravatar here.
 func (v UserView) ProfilePicURL() string { return v.ж.ProfilePicURL }
 
-
 // A compilation failure here means this code must be regenerated, with the command at the top of this file.
 var _UserViewNeedsRegeneration = User(struct {
 	gorm.Model
@@ -259,7 +258,6 @@ func (v NodeView) UpdatedAt() time.Time { return v.ж.UpdatedAt }
 func (v NodeView) DeletedAt() views.ValuePointer[time.Time] {
 	return views.ValuePointerOf(v.ж.DeletedAt)
 }
-
 
 // IsOnline caches [Node.ShouldBeOnline]; read it through [Node.Online].
 // Every writer must derive it, so online means the same thing everywhere.
