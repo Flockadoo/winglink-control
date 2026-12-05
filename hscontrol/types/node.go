@@ -1,6 +1,7 @@
 package types
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -31,6 +32,10 @@ var (
 	ErrNodeUserHasNoName    = errors.New("node user has no name")
 	ErrCannotRemoveAllTags  = errors.New("cannot remove all tags from node")
 	ErrInvalidNodeView      = errors.New("cannot convert invalid NodeView to tailcfg.Node")
+	ErrExpiryOutOfRange     = errors.New(
+		"key expiry is outside the years 0 to 9999 in UTC",
+	)
+	ErrHostinfoTooLarge = errors.New("hostinfo too large")
 )
 
 // RouteFunc is a function that takes a node ID and returns a list of
@@ -209,6 +214,14 @@ type Node struct {
 	// returned by Connect as a "Connect ran" sentinel for its cleanup,
 	// and Disconnect logs it. Runtime-only.
 	SessionEpoch uint64 `gorm:"-"`
+
+	// CapVer is the capability version from the node's latest MapRequest,
+	// sent to peers as [tailcfg.Node.Cap]. Clients gate peer protocol
+	// features on it (e.g. hybrid WireGuard handshakes), so peers must see
+	// the node's own version, never the viewer's. 0 until the node sends a
+	// MapRequest, which clients read as "nothing new supported".
+	// Runtime-only.
+	CapVer tailcfg.CapabilityVersion `gorm:"-"`
 }
 
 type Nodes []*Node
@@ -557,6 +570,25 @@ func ValidateGivenName(givenName, baseDomain string) error {
 	return nil
 }
 
+// ValidateExpiry returns expiry in UTC, as [tailcfg.Node.KeyExpiry] carries it,
+// or an error when it cannot be sent to clients. [time.Time.MarshalJSON] refuses
+// a year outside [0,9999], failing every map response that carries it. A time
+// that is in range in its own zone can still leave the range in UTC.
+//
+// Callers store the returned value: SQLite writes a time in its own zone and
+// cannot read back a year outside [0,9999], which that zone can reach when UTC
+// does not.
+func ValidateExpiry(expiry time.Time) (time.Time, error) {
+	utc := expiry.UTC()
+	if year := utc.Year(); year < 0 || year > 9999 {
+		return time.Time{}, fmt.Errorf(
+			"%w: %s", ErrExpiryOutOfRange, expiry.Format(time.RFC3339),
+		)
+	}
+
+	return utc, nil
+}
+
 // AnnouncedRoutes returns the list of routes the node announces, as
 // reported by the client in [tailcfg.Hostinfo.RoutableIPs]. Announcement alone
 // does not grant visibility — see [Node.SubnetRoutes] for approval-gated
@@ -634,6 +666,45 @@ func (node *Node) MarshalZerologObject(e *zerolog.Event) {
 	} else if node.UserID != nil {
 		e.Uint(zf.UserID, *node.UserID)
 	}
+}
+
+// ValidateHostinfo checks the report before it is retained or sent to peers.
+// Routes have a count limit; their encoded size depends on the address family.
+// NetInfo has a separate budget because omitted NetInfo preserves the old value.
+func ValidateHostinfo(hi *tailcfg.Hostinfo) error {
+	if hi == nil {
+		return nil
+	}
+
+	if len(hi.Hostname) > MaxHostnameLength {
+		return fmt.Errorf("%w: hostname exceeds %d bytes", ErrHostinfoTooLarge, MaxHostnameLength)
+	}
+
+	if len(hi.RoutableIPs) > MaxRoutableIPs {
+		return fmt.Errorf("%w: more than %d routes", ErrHostinfoTooLarge, MaxRoutableIPs)
+	}
+
+	if len(hi.RequestTags) > MaxRequestTags {
+		return fmt.Errorf("%w: more than %d requested tags", ErrHostinfoTooLarge, MaxRequestTags)
+	}
+
+	// Encoding also counts fields added upstream without a local field list.
+	rest := *hi
+	rest.RoutableIPs = nil
+	rest.NetInfo = nil
+
+	for _, part := range []any{&rest, hi.NetInfo} {
+		encoded, err := json.Marshal(part)
+		if err != nil {
+			return fmt.Errorf("encoding hostinfo: %w", err)
+		}
+
+		if len(encoded) > MaxHostinfoSize {
+			return fmt.Errorf("%w: %d bytes, limit %d", ErrHostinfoTooLarge, len(encoded), MaxHostinfoSize)
+		}
+	}
+
+	return nil
 }
 
 // PeerChangeFromMapRequest takes a [tailcfg.MapRequest] and compares it to the node
@@ -967,6 +1038,20 @@ func (nv NodeView) IsTagged() bool {
 	return nv.ж.IsTagged()
 }
 
+// ClaimableBy reports whether a login by userID takes this tagged node back
+// as that user's device, rather than adding a device beside it: userID owns
+// or created the key it joined with. Tagging clears a node's user, so a node
+// that joined by login records no former owner and nobody claims it.
+func (nv NodeView) ClaimableBy(userID UserID) bool {
+	if !nv.IsTagged() || nv.RegisterMethod() != util.RegisterMethodAuthKey {
+		return false
+	}
+
+	k := nv.AuthKey()
+
+	return k.Valid() && k.UserID().Valid() && UserID(k.UserID().Get()) == userID
+}
+
 // IsExpired returns whether the node registration has expired.
 func (nv NodeView) IsExpired() bool {
 	if !nv.Valid() {
@@ -1208,29 +1293,6 @@ func (nv NodeView) HasPolicyChange(other NodeView) bool {
 	return false
 }
 
-// TailNodes converts a slice of [NodeView] values into Tailscale [tailcfg.Node] values.
-func TailNodes(
-	nodes views.Slice[NodeView],
-	capVer tailcfg.CapabilityVersion,
-	primaryRouteFunc RouteFunc,
-	cfg *Config,
-) ([]*tailcfg.Node, error) {
-	tNodes := make([]*tailcfg.Node, 0, nodes.Len())
-
-	for _, node := range nodes.All() {
-		// nil selfPolicyCaps: this batch builds peer views; the caller
-		// sets each peer's CapMap from [policyv2.PeerCapMap].
-		tNode, err := node.TailNode(capVer, primaryRouteFunc, cfg, nil)
-		if err != nil {
-			return nil, err
-		}
-
-		tNodes = append(tNodes, tNode)
-	}
-
-	return tNodes, nil
-}
-
 // TailNode converts a [NodeView] into a Tailscale [tailcfg.Node].
 //
 // selfPolicyCaps is the per-node CapMap from [policy.PolicyManager.NodeCapMap]
@@ -1261,6 +1323,13 @@ func (nv NodeView) TailNode(
 	var keyExpiry time.Time
 	if nv.Expiry().Valid() {
 		keyExpiry = nv.Expiry().Get()
+	}
+
+	// Fail here, where the mapper drops just this peer, rather than in
+	// json.Marshal, which fails the whole response.
+	keyExpiry, err = ValidateExpiry(keyExpiry)
+	if err != nil {
+		return nil, err
 	}
 
 	// disable-ipv4 (https://tailscale.com/docs/reference/troubleshooting/network-configuration/cgnat-conflicts)
@@ -1335,7 +1404,7 @@ func (nv NodeView) TailNode(
 		User: nv.TailscaleUserID(),
 
 		Key:       nv.NodeKey(),
-		KeyExpiry: keyExpiry.UTC(),
+		KeyExpiry: keyExpiry,
 
 		Machine:       nv.MachineKey(),
 		DiscoKey:      nv.DiscoKey(),

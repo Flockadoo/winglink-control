@@ -200,6 +200,15 @@ func TestAPIV1NodeExpire(t *testing.T) {
 		assert.NotNil(t, got.Node["expiry"])
 	})
 
+	t.Run("huma refuses an unencodable expiry", func(t *testing.T) {
+		h := newAPIV1Harness(t)
+		seedNodes(newNodeSeed("alice", "node-a"))(t, h.app)
+
+		res := h.callHuma(http.MethodPost, "/api/v1/node/1/expire",
+			[]byte(`{"expiry":"9999-12-31T23:59:59-23:59"}`))
+		assertStatus(t, res, http.StatusBadRequest)
+	})
+
 	t.Run("not found parity", func(t *testing.T) {
 		h := newAPIV1Harness(t)
 		res := h.assertParity(t, http.MethodPost, "/api/v1/node/99999/expire", nil)
@@ -325,7 +334,7 @@ func TestAPIV1NodeRegister(t *testing.T) {
 				MachineKey: mk.Public(),
 				Hostname:   "registered-node",
 			}
-			app.state.SetAuthCacheEntry(authID, types.NewRegisterAuthRequest(regData))
+			require.NoError(t, app.state.SetAuthCacheEntry(authID, types.NewRegisterAuthRequest(regData)))
 		}
 
 		assertParityIsolated(t, seed, http.MethodPost,
@@ -413,4 +422,22 @@ func TestAPIV1NodeDebugCreate(t *testing.T) {
 		assert.Equal(t, "0001-01-01T00:00:00Z", got.Node["expiry"])
 		assert.Equal(t, "0001-01-01T00:00:00Z", got.Node["lastSeen"])
 	})
+}
+
+func TestAPIV1NodeDebugCreateAdmissionFailure(t *testing.T) {
+	app := createTestApp(t, func(cfg *types.Config) {
+		cfg.Tuning.RegisterCacheMaxEntries = 1
+	})
+	defer func() { require.NoError(t, app.state.Close()) }()
+
+	app.state.CreateUserForTest("alice")
+	require.NoError(t, app.state.SetAuthCacheEntry(types.MustAuthID(), types.NewAuthRequest()))
+
+	id := types.MustAuthID()
+	body := []byte(`{"user":"alice","key":"` + id.String() + `","name":"node","routes":[]}`)
+	res := callHandler(newHumaTestHandler(app), http.MethodPost, "/api/v1/debug/node", body)
+	require.Equal(t, http.StatusServiceUnavailable, res.status)
+
+	_, ok := app.state.GetAuthCacheEntry(id)
+	require.False(t, ok)
 }

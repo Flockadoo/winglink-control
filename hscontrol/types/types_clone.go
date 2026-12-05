@@ -110,6 +110,7 @@ var _NodeCloneNeedsRegeneration = Node(struct {
 	Unhealthy      bool
 	ActiveSessions int
 	SessionEpoch   uint64
+	CapVer         tailcfg.CapabilityVersion
 }{})
 
 // Clone makes a deep copy of PreAuthKey.
@@ -185,6 +186,9 @@ func (src *Credential) Clone() *Credential {
 	}
 	if dst.Revoked != nil {
 		dst.Revoked = new(*src.Revoked)
+	}
+	if dst.NetworkID != nil {
+		dst.NetworkID = new(*src.NetworkID)
 	}
 	return dst
 }

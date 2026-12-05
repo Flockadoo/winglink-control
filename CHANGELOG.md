@@ -4,6 +4,13 @@
 
 **Minimum supported Tailscale client version: v1.84.0**
 
+### Security
+
+- Metrics are no longer exposed to unregistered clients through the Noise protocol. They remain available only on the configured metrics listener; an empty `metrics_listen_addr` disables that listener. [#3571](https://github.com/juanfont/headscale/issues/3571)
+- Preserve pending registrations and OIDC logins at capacity instead of evicting active approvals; refuse excess work with a retry response and reserve capacity for registered nodes' SSH checks.
+- Retain pending registration data as owned serialized payloads capped at 64 KiB, preserving tags and expiry while bounding stored data. Oversized interactive registrations are rejected explicitly.
+- Validate OIDC login session type before allocating state, consume callback state atomically, and release SSH authentication capacity after the client consumes its verdict.
+
 ### v1 REST API replaced; gRPC and Protobuf removed
 
 The v1 REST API now provides an OpenAPI 3.1 specification at
@@ -42,6 +49,10 @@ single `credentials` table and are verified by one shared code path. Their
 secrets are 256 bits of server-generated randomness, never user-chosen, so they
 are stored as a SHA-256 digest: recovering one means searching the whole secret
 space, and password stretching would only add latency to every request.
+
+A credential is accepted only when it starts with its prefix (`hskey-api-`,
+`hskey-auth-`, `hskey-oauthtok-`). Text before the prefix, such as a second
+space after `Bearer`, is now refused.
 
 Keys created by older releases keep working on 0.30. Support for them is
 removed on this schedule:
