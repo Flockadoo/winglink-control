@@ -518,7 +518,7 @@ func (h *Headscale) createRouter() *chi.Mux {
 		r.HandleFunc("/bootstrap-dns", derpServer.DERPBootstrapDNSHandler(h.state.DERPMap))
 	}
 
-	// /api/v1 and /api/v2 stay on the unix socket only. This listener is the
+	// /api/v1 and /api/v2 stay on the unix socket and admin_listen_addr. This listener is the
 	// one winglink dials (Noise, /key, /derp, /health). Publishing it must
 	// not publish the admin API.
 	// Ping response endpoint: receives HEAD from clients responding
@@ -661,37 +661,44 @@ func (h *Headscale) Serve() error {
 		return fmt.Errorf("changing socket permission: %w", err)
 	}
 
-	// The Huma v1 API mux matches full /api/v1/... paths. It is served only on
-	// the local unix socket, without authentication: socket access is the
-	// credential. It is not mounted on the remote TCP listener.
-	humaMux, _ := apiv1.Handler(apiv1.Backend{
-		State:  h.state,
-		Change: h.Change,
-		Cfg:    h.cfg,
-	})
-
-	// The Headscale v2 API. Served on the unix socket (local trust) so the CLI
-	// can manage OAuth clients. Not mounted on the remote listener.
-	humaV2Mux, _ := apiv2.Handler(apiv2.Backend{
-		State:  h.state,
-		Change: h.Change,
-		Cfg:    h.cfg,
-	})
-
-	// Serve both Huma APIs over the unix socket without TLS or auth: socket
-	// access implies trust. WithLocalTrust marks these requests so each API's
-	// security middleware skips the credential check. v2 paths route to the v2
-	// mux; everything else (the v1 paths) to v1.
-	socketHandler := http.NewServeMux()
-	socketHandler.Handle("/api/v2/", apiv2.WithLocalTrust(humaV2Mux))
-	socketHandler.Handle("/", apiv1.WithLocalTrust(humaMux))
+	admin := h.adminHandler()
 
 	socketServer := &http.Server{
-		Handler:     socketHandler,
+		Handler:     admin,
 		ReadTimeout: types.HTTPTimeout,
 	}
 
 	errorGroup.Go(func() error { return socketServer.Serve(socketListener) })
+
+	// The same admin API on TCP, for a deployment where the caller is not on
+	// this host. Off unless admin_listen_addr is set.
+	var (
+		adminServer   *http.Server
+		adminListener net.Listener
+	)
+
+	if h.cfg.AdminAddr != "" {
+		adminListener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", h.cfg.AdminAddr)
+		if err != nil {
+			return &types.ListenerBindError{
+				Listener: "admin API",
+				YAMLKey:  "admin_listen_addr",
+				Addr:     h.cfg.AdminAddr,
+				Err:      err,
+			}
+		}
+
+		adminServer = &http.Server{
+			Handler:     admin,
+			ReadTimeout: types.HTTPTimeout,
+		}
+
+		errorGroup.Go(func() error { return adminServer.Serve(adminListener) })
+
+		log.Warn().
+			Str("addr", h.cfg.AdminAddr).
+			Msg("serving the admin API without authentication on admin_listen_addr; only trusted callers may reach it")
+	}
 
 	//
 	//
@@ -956,6 +963,14 @@ func (h *Headscale) Serve() error {
 					log.Error().Err(err).Msg("failed to shutdown socket server")
 				}
 
+				if adminServer != nil {
+					info("shutting down api server (admin_listen_addr)")
+
+					if err := adminServer.Shutdown(shutdownCtx); err != nil { //nolint:noinlineerr
+						log.Error().Err(err).Msg("failed to shutdown admin server")
+					}
+				}
+
 				if tailsqlCancel != nil {
 					info("shutting down tailsql")
 					tailsqlCancel()
@@ -1209,6 +1224,30 @@ func selfSignedTLSConfig() (*tls.Config, error) {
 		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}},
 		MinVersion:   tls.VersionTLS12,
 	}, nil
+}
+
+// adminHandler serves the v1 and v2 admin APIs without TLS or auth: reaching
+// it is the credential. WithLocalTrust marks the requests so each API's
+// security middleware skips the credential check. It is mounted on the unix
+// socket and on admin_listen_addr, never on the public listener.
+func (h *Headscale) adminHandler() http.Handler {
+	humaMux, _ := apiv1.Handler(apiv1.Backend{
+		State:  h.state,
+		Change: h.Change,
+		Cfg:    h.cfg,
+	})
+
+	humaV2Mux, _ := apiv2.Handler(apiv2.Backend{
+		State:  h.state,
+		Change: h.Change,
+		Cfg:    h.cfg,
+	})
+
+	mux := http.NewServeMux()
+	mux.Handle("/api/v2/", apiv2.WithLocalTrust(humaV2Mux))
+	mux.Handle("/", apiv1.WithLocalTrust(humaMux))
+
+	return mux
 }
 
 func readOrCreatePrivateKey(path string) (*key.MachinePrivate, error) {

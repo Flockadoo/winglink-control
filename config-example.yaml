@@ -23,6 +23,12 @@ listen_addr: 127.0.0.1:8080
 # Use an empty value to disable the metrics listener.
 metrics_listen_addr: 127.0.0.1:9090
 
+# Address to serve the admin API (/api/v1, /api/v2) on, in addition to the
+# unix socket. It has NO authentication: anyone who can reach it can manage
+# every node. Only use it on a private network that only trusted callers
+# can join. Empty (default) disables it.
+# admin_listen_addr: ""
+
 # CIDR(s) of reverse proxies (e.g. 127.0.0.1/32) whose
 # True-Client-IP, X-Real-IP and X-Forwarded-For headers should
 # be honoured. Empty (default) ignores those headers; setting
