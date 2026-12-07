@@ -661,8 +661,10 @@ func (h *Headscale) Serve() error {
 		return fmt.Errorf("changing socket permission: %w", err)
 	}
 
+	admin := h.adminHandler()
+
 	socketServer := &http.Server{
-		Handler:     h.adminHandler(),
+		Handler:     admin,
 		ReadTimeout: types.HTTPTimeout,
 	}
 
@@ -687,7 +689,7 @@ func (h *Headscale) Serve() error {
 		}
 
 		adminServer = &http.Server{
-			Handler:     h.adminHandler(),
+			Handler:     admin,
 			ReadTimeout: types.HTTPTimeout,
 		}
 
