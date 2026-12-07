@@ -129,6 +129,7 @@ type Config struct {
 	ServerURL           string
 	Addr                string
 	MetricsAddr         string
+	AdminAddr           string
 	TrustedProxies      []netip.Prefix
 	Node                NodeConfig
 	PreAuthKeys         PreAuthKeysConfig
@@ -1628,6 +1629,7 @@ func LoadServerConfig() (*Config, error) {
 		ServerURL:          serverURL,
 		Addr:               viper.GetString("listen_addr"),
 		MetricsAddr:        viper.GetString("metrics_listen_addr"),
+		AdminAddr:          viper.GetString("admin_listen_addr"),
 		TrustedProxies:     trusted,
 		DisableUpdateCheck: false,
 
