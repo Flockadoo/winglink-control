@@ -13,7 +13,7 @@ import (
 func TestAdminListenAddr(t *testing.T) {
 	t.Run("off by default", func(t *testing.T) {
 		viper.Reset()
-		require.NoError(t, LoadConfig("testdata/minimal.yaml", true))
+		require.NoError(t, LoadConfig("testdata/base-domain-not-in-server-url.yaml", true))
 
 		cfg, err := LoadServerConfig()
 		require.NoError(t, err)
@@ -23,7 +23,7 @@ func TestAdminListenAddr(t *testing.T) {
 	t.Run("set", func(t *testing.T) {
 		t.Setenv("HEADSCALE_ADMIN_LISTEN_ADDR", "0.0.0.0:8081")
 		viper.Reset()
-		require.NoError(t, LoadConfig("testdata/minimal.yaml", true))
+		require.NoError(t, LoadConfig("testdata/base-domain-not-in-server-url.yaml", true))
 
 		cfg, err := LoadServerConfig()
 		require.NoError(t, err)
